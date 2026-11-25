@@ -4,32 +4,16 @@ import numpy as np
 from torch.utils.data import TensorDataset, DataLoader
 import datetime
 
-"""
-This model is the most recently developed version. The model in 
-fno-last-trained.py is an archive of the model's state at the time
-of training, while this is the version we use for active development.'
-"""
-
-log_path = f"training_log.txt" # Open a log file to write training progress
-open(log_path, 'w').close()  # Clear the log file
-
-# Records start time
-start = datetime.datetime.now()
-msg = f"Start time: {start}"
-with open(log_path, 'a') as f:
-                f.write(msg + '\n')
-
-
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 hpc = False
 if hpc:
-    path = "/gpfs/scratch/ferhernandez/cosmo"
+    path = "/gpfs/scratch/ferhernandez/cosmo/"
 
 else:
     path = "./"
-train_loops = np.load(f'{path}/training_data/results_combined_train.npy') # shape [10000,210,8]
-valid_loops = np.load(f'{path}/training_data/results_valid.npy') # shapes [1000,210,8]
+train_loops = np.load(f'{path}training_data/results_combined_train.npy') # shape [10000,210,8]
+valid_loops = np.load(f'{path}training_data/results_valid.npy') # shapes [1000,210,8]
 test_loops = np.load(f'{path}/training_data/results_test.npy')
 
 good_va = (valid_loops[:, :, 1] != 0).any(axis=1)
@@ -40,16 +24,29 @@ valid_loops = valid_loops[good_va]
 k_col = torch.from_numpy(train_loops[:,:,0]).to(device)
 x_tr = torch.from_numpy(train_loops[:,:,1]).to(device).unsqueeze(1).float() # Training data
 y_tr = torch.from_numpy(train_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_tr = y_tr / x_tr # Normalizes the output by the input
 
 # each has shape [1000,1,210]
 x_va = torch.from_numpy(valid_loops[:,:,1]).to(device).unsqueeze(1).float() # Validation data
 y_va = torch.from_numpy(valid_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_va = y_va / x_va # Normalizes the output by the input
 
 x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float() # Test data
 y_te = torch.from_numpy(test_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_te = y_te / x_te # Normalizes the output by the input
+
+# Normalization
+y_tr = y_tr / x_tr
+y_va = y_va / x_va
+y_te = y_te / x_te
+
+y_tr = torch.asinh(y_tr)
+y_va = torch.asinh(y_va)
+y_te = torch.asinh(y_te)
+
+y_max = np.array([y_tr.max(), y_va.max(), y_te.max()])
+y_min = np.array([y_tr.min(), y_va.min(), y_te.min()])
+
+y_tr = (y_tr - y_min[0]) / (y_max[0] - y_min[0])
+y_va = (y_va - y_min[1]) / (y_max[1] - y_min[1])
+y_te = (y_te - y_min[2]) / (y_max[2] - y_min[2])
 
 # Defines the Fourier layers for the FNO
 class FourierLayer(nn.Module):
@@ -132,29 +129,5 @@ def training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_
         if print_bool:
             now = datetime.datetime.now()
             msg = f"Epoch {epoch}: {now}: Train Loss = {train_loss:.6f}, Valid Loss = {valid_loss:.6f}"
-            with open(log_path, 'a') as f:
-                f.write(msg + '\n')
 
-    return tr_hist, va_hist, btr, bva # Outputs metrics
-
-n_epochs = 5000
-lr = 1e-3
-optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-loss = nn.MSELoss()
-log_no = 100
-batch_size = 100
-
-# Runs the training loop and saves the training and validation loss history
-tr_hist, va_hist, btr, bva = training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_no, batch_size)
-torch.save(tr_hist, 'training_results.npy')
-torch.save(va_hist, 'validation_results.npy')
-
-# Records end time and duration of training
-end = datetime.datetime.now()
-msg = f"End time: {end}"
-dur = f"Duration: {end - start}"
-with open(log_path, 'a') as f:
-                f.write(msg + '\n')
-                f.write(dur + '\n')
-                f.write(btr + '\n') # Records best training loss
-                f.write(bva + '\n') # best validation loss
+    return tr_hist, va_hist, btr, bva, msg # Outputs metrics
