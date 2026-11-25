@@ -9,32 +9,46 @@ open(log_path, 'w').close()  # Clear the log file
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-train_loops = np.load('/gpfs/scratch/ferhernandez/training_data/results_combined_train.npy') # shape [10000,210,8]
-valid_loops = np.load('/gpfs/scratch/ferhernandez/training_data/results_valid.npy') # shapes [1000,210,8]
-test_loops = np.load('/gpfs/scratch/ferhernandez/training_data/results_test.npy')
+hpc = False
+if hpc:
+    path = "/gpfs/scratch/ferhernandez/cosmo"
 
+else:
+    path = "/home/fhsci/Cosmology"
+train_loops = np.load(f'{path}/training_data/results_combined_train.npy') # shape [10000,210,8]
+valid_loops = np.load(f'{path}/training_data/results_valid.npy') # shapes [1000,210,8]
+test_loops = np.load(f'{path}/training_data/results_test.npy')
+
+good_va = (valid_loops[:, :, 1] != 0).any(axis=1)
+valid_loops = valid_loops[good_va]
+
+# Pulls relevant data and converts to torch tensors
 # each has shape [10000,1,210]
 k_col = torch.from_numpy(train_loops[:,:,0]).to(device)
-x_tr = torch.from_numpy(train_loops[:,:,1]).to(device).unsqueeze(1).float()
+x_tr = torch.from_numpy(train_loops[:,:,1]).to(device).unsqueeze(1).float() # Training data
 y_tr = torch.from_numpy(train_loops[:,:,4]).to(device).unsqueeze(1).float()
+y_tr = y_tr / x_tr # Normalizes the output by the input
 
 # each has shape [1000,1,210]
-x_va = torch.from_numpy(valid_loops[:,:,1]).to(device).unsqueeze(1).float()
+x_va = torch.from_numpy(valid_loops[:,:,1]).to(device).unsqueeze(1).float() # Validation data
 y_va = torch.from_numpy(valid_loops[:,:,4]).to(device).unsqueeze(1).float()
+y_va = y_va / x_va # Normalizes the output by the input
 
-x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float()
+x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float() # Test data
 y_te = torch.from_numpy(test_loops[:,:,4]).to(device).unsqueeze(1).float()
+y_te = y_te / x_te # Normalizes the output by the input
 
+# Defines the Fourier layers for the FNO
 class FourierLayer(nn.Module):
     def __init__(self, in_features, out_features, modes):
         super(FourierLayer, self).__init__()
         self.in_features = in_features
         self.out_features = out_features
         self.modes = modes
-        self.weight = nn.Parameter(torch.randn(out_features, in_features) * 0.1)
-        self.kernel = nn.Parameter((1 / (in_features * out_features)) * 
+        self.weight = nn.Parameter(torch.randn(out_features, in_features) * 0.1) # linear weight matrix
+        self.kernel = nn.Parameter((1 / (in_features * out_features)) *
                                    torch.randn(in_features, out_features, modes,
-                                                dtype=torch.cfloat))
+                                                dtype=torch.cfloat)) # kernel matrix for fourier component
 
     def forward(self, x):
         batch_size, _, signal_length = x.shape
@@ -42,18 +56,19 @@ class FourierLayer(nn.Module):
         Rft = torch.einsum('bin,ion->bon', x_ft[:, :, :self.modes], self.kernel) # multiply input by the kernel
         x_if = torch.fft.irfft(Rft, n=signal_length, dim=-1) # take inverse fft to get fourier output
         Wx = torch.einsum('oi,bin->bon', self.weight, x) # multiply input by weight to get linear output
-        return torch.nn.functional.relu(Wx + x_if) # add linear and fourier outputs and apply relu
+        return torch.nn.functional.silu(Wx + x_if) # add linear and fourier outputs and apply silu
 
 width,modes = 32, 16
 
+# Defines the FNO model
 model = nn.Sequential(
-    nn.Conv1d(1, width, 1), # input layer
+    nn.Conv1d(1, width, 1), # input layer, does lifting
     FourierLayer(width, width, modes), # fourier layer
     FourierLayer(width, width, modes), # fourier layer
     FourierLayer(width, width, modes), # fourier layer
     FourierLayer(width, width, modes), # fourier layer
     nn.Conv1d(width, 128, 1), # linear layer
-    nn.ReLU(),
+    nn.SiLU(),
     nn.Conv1d(128, 1, 1) # output layer
 ).to(device)
 
@@ -85,18 +100,18 @@ mod_colors = plt.cm.Oranges(np.linspace(0.45, 1.0, n))   # model: oranges
 
 # Top panel: expected vs. model
 for i in range(n):
-    ax.loglog(np.abs(k_col[i]), np.abs(yt_np[i]), '-', color=exp_colors[i], lw=2, label=f'Expected {i}')
-    ax.loglog(np.abs(k_col[i]), np.abs(yp_np[i]), '--', color=mod_colors[i], lw=1, label=f'Model {i}')
+    ax.loglog(np.abs(k_col[i]), np.abs(yt_np[i]*x_np[i]), '-', color=exp_colors[i], lw=2, label=f'Expected {i}')
+    ax.loglog(np.abs(k_col[i]), np.abs(yp_np[i]*x_np[i]), '--', color=mod_colors[i], lw=1, label=f'Model {i}')
 ax.grid(True, which='both', alpha=0.3)
 
 # Bottom panel: fractional error
 for i in range(n):
-    ax_r.semilogx(np.abs(k_col[i]), np.abs(0.04 * (yp_np[i] - yt_np[i]) / x_np[i]), '-', color=exp_colors[i], lw=1, label=f'Ratio {i}')
+    ax_r.semilogx(np.abs(k_col[i]), np.abs(0.04 * (yp_np[i] - yt_np[i]) / (yt_np[i])), '-', color=exp_colors[i], lw=1, label=f'Ratio {i}')
 ax_r.set_ylim(0, 0.02)
 ax_r.set_xlim(1e-3, 50)
 ax_r.set_xlabel('k')
 ax_r.set_ylabel('|model/expected - 1|')
 ax_r.grid(True, which='both', alpha=0.3)
 
-plt.savefig('fno_predictions_plot.png', dpi=300, bbox_inches='tight')
+plt.savefig('predictions_plot.png', dpi=300, bbox_inches='tight')
 plt.close()
