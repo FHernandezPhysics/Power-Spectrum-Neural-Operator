@@ -4,6 +4,7 @@ import numpy as np
 from torch.utils.data import TensorDataset, DataLoader
 import datetime
 import fno_model
+from fno_model import model, training_loop, x_tr, y_tr, x_va, y_va
 
 log_path = f"training_log.txt" # Open a log file to write training progress
 open(log_path, 'w').close()  # Clear the log file
@@ -13,7 +14,7 @@ start = datetime.datetime.now()
 msg = f"Start time: {start}"
 with open(log_path, 'a') as f:
                 f.write(msg + '\n')
-                
+
 n_epochs = 5000
 lr = 1e-3
 optimizer = torch.optim.Adam(model.parameters(), lr=lr)

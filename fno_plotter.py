@@ -3,7 +3,7 @@ import torch.nn as nn
 import numpy as np
 from torch.utils.data import TensorDataset, DataLoader
 import matplotlib.pyplot as plt
-import fno_model
+from fno_model import model, x_te, y_te, x_max, y_max, x_min, y_min
 
 log_path = "test_log.txt" # Open a log file to write training progress
 open(log_path, 'w').close()  # Clear the log file
