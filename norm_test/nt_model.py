@@ -5,6 +5,7 @@ from torch.utils.data import TensorDataset, DataLoader
 import datetime
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"1: device selected: {device}", flush=True)
 
 hpc = False
 if hpc:
@@ -70,6 +71,8 @@ y_tr = (y_tr - y_min[0]) / (y_max[0] - y_min[0])
 y_va = (y_va - y_min[1]) / (y_max[1] - y_min[1])
 y_te = (y_te - y_min[2]) / (y_max[2] - y_min[2])
 
+print("2: imports complete", flush=True)
+
 # Defines the Fourier layers for the FNO
 class FourierLayer(nn.Module):
     def __init__(self, in_features, out_features, modes):
@@ -103,6 +106,8 @@ model = nn.Sequential(
     nn.SiLU(),
     nn.Conv1d(128, 1, 1) # output layer
 ).to(device)
+
+print("3: model defined", flush=True)
 
 # Defines the training loop for the model
 def training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_no, batch_size):
@@ -153,3 +158,40 @@ def training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_
             msg = f"Epoch {epoch}: {now}: Train Loss = {train_loss:.6f}, Valid Loss = {valid_loss:.6f}"
 
     return tr_hist, va_hist, btr, bva, msg # Outputs metrics
+
+print("4: training defined", flush=True)
+
+log_path = f"training_log.txt" # Open a log file to write training progress
+open(log_path, 'w').close()  # Clear the log file
+
+# Records start time
+start = datetime.datetime.now()
+msg = f"Start time: {start}"
+with open(log_path, 'a') as f:
+                f.write(msg + '\n')
+                
+n_epochs = 5000
+lr = 1e-3
+optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+loss = nn.MSELoss()
+log_no = 100
+batch_size = 100
+
+print("5: beginning training", flush=True)
+
+# Runs the training loop and saves the training and validation loss history
+tr_hist, va_hist, btr, bva, msg = training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_no, batch_size)
+torch.save(tr_hist, 'training_results.npy')
+torch.save(va_hist, 'validation_results.npy')
+with open(log_path, 'a') as f:
+                f.write(msg + '\n')
+
+# Records end time and duration of training
+end = datetime.datetime.now()
+msg = f"End time: {end}"
+dur = f"Duration: {end - start}"
+with open(log_path, 'a') as f:
+                f.write(msg + '\n')
+                f.write(dur + '\n')
+                f.write(btr + '\n') # Records best training loss
+                f.write(bva + '\n') # best validation loss
