@@ -3,7 +3,95 @@ import torch.nn as nn
 import numpy as np
 from torch.utils.data import TensorDataset, DataLoader
 import matplotlib.pyplot as plt
-from fno_model import model, x_te, y_te, x_max, y_max, x_min, y_min
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+hpc = False
+if hpc:
+    path = "/gpfs/scratch/ferhernandez/cosmo"
+
+else:
+    path = "./"
+train_loops = np.load(f'{path}/training_data/results_combined_train.npy') # shape [10000,210,8]
+valid_loops = np.load(f'{path}/training_data/results_valid.npy') # shapes [1000,210,8]
+test_loops = np.load(f'{path}/training_data/results_test.npy')
+
+good_va = (valid_loops[:, :, 1] != 0).any(axis=1)
+valid_loops = valid_loops[good_va]
+
+# Pulls relevant data and converts to torch tensors
+# each has shape [10000,1,210]
+k_col = torch.from_numpy(train_loops[:,:,0]).to(device)
+x_tr = torch.from_numpy(train_loops[:,:,1]).to(device).unsqueeze(1).float() # Training data
+y_tr = torch.from_numpy(train_loops[:,:,4]).to(device).unsqueeze(1).float()
+y_tr = y_tr / x_tr # Normalizes the output by the input
+
+# each has shape [1000,1,210]
+x_va = torch.from_numpy(valid_loops[:,:,1]).to(device).unsqueeze(1).float() # Validation data
+y_va = torch.from_numpy(valid_loops[:,:,4]).to(device).unsqueeze(1).float()
+y_va = y_va / x_va # Normalizes the output by the input
+
+x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float() # Test data
+y_te = torch.from_numpy(test_loops[:,:,4]).to(device).unsqueeze(1).float()
+
+# Normalization
+y_tr = y_tr / x_tr
+y_va = y_va / x_va
+y_te = y_te / x_te
+
+y_tr = torch.asinh(y_tr)
+y_va = torch.asinh(y_va)
+y_te = torch.asinh(y_te)
+
+y_max = np.array([y_tr.max(), y_va.max(), y_te.max()])
+y_min = np.array([y_tr.min(), y_va.min(), y_te.min()])
+
+y_tr = (y_tr - y_min[0]) / (y_max[0] - y_min[0])
+y_va = (y_va - y_min[1]) / (y_max[1] - y_min[1])
+y_te = (y_te - y_min[2]) / (y_max[2] - y_min[2])
+
+# Defines the Fourier layers for the FNO
+class FourierLayer(nn.Module):
+    def __init__(self, in_features, out_features, modes):
+        super(FourierLayer, self).__init__()
+        self.in_features = in_features
+        self.out_features = out_features
+        self.modes = modes
+        self.weight = nn.Parameter(torch.randn(out_features, in_features) * 0.1) # linear weight matrix
+        self.kernel = nn.Parameter((1 / (in_features * out_features)) *
+                                   torch.randn(in_features, out_features, modes,
+                                                dtype=torch.cfloat)) # kernel matrix for fourier component
+
+    def forward(self, x):
+        batch_size, _, signal_length = x.shape
+        x_ft = torch.fft.rfft(x, dim=-1) # take fft of input
+        Rft = torch.einsum('bin,ion->bon', x_ft[:, :, :self.modes], self.kernel) # multiply input by the kernel
+        x_if = torch.fft.irfft(Rft, n=signal_length, dim=-1) # take inverse fft to get fourier output
+        Wx = torch.einsum('oi,bin->bon', self.weight, x) # multiply input by weight to get linear output
+        return torch.nn.functional.silu(Wx + x_if) # add linear and fourier outputs and apply silu
+
+width,modes = 32, 16
+
+# Defines the FNO model
+model = nn.Sequential(
+    nn.Conv1d(1, width, 1), # input layer, does lifting
+    FourierLayer(width, width, modes), # fourier layer
+    FourierLayer(width, width, modes), # fourier layer
+    FourierLayer(width, width, modes), # fourier layer
+    FourierLayer(width, width, modes), # fourier layer
+    nn.Conv1d(width, 128, 1), # linear layer
+    nn.SiLU(),
+    nn.Conv1d(128, 1, 1) # output layer
+).to(device)
+
+# undo normalization
+def denormalize(y_norm, x, y_min, y_max):
+    """Invert: min-max scaling -> asinh -> y/x."""
+    y = y_norm.astype(np.float64) * (y_max - y_min) + y_min  # undo min-max
+    y = np.sinh(y)                                           # undo asinh
+    return y * x                                             # undo y/x
+
+
 
 log_path = "test_log.txt" # Open a log file to write training progress
 open(log_path, 'w').close()  # Clear the log file
@@ -26,6 +114,11 @@ with torch.no_grad():
         for i, (m,r) in enumerate(zip(mse.tolist(), rel.tolist())):
             f.write(f"Sample {i}: MSE={m}, Relative Error={r}\n")
 
+# undo normalization
+ymin_te, ymax_te = float(y_min[2]), float(y_max[2])
+yt_phys = denormalize(yt_np, x_np, ymin_te, ymax_te)
+yp_phys = denormalize(yp_np, x_np, ymin_te, ymax_te)
+
 fig, (ax, ax_r) = plt.subplots(
     2, 1, figsize=(7, 7), sharex=True,
     gridspec_kw={'height_ratios': [3, 1], 'hspace': 0.05}
@@ -36,13 +129,14 @@ mod_colors = plt.cm.Oranges(np.linspace(0.45, 1.0, n))   # model: oranges
 
 # Top panel: expected vs. model
 for i in range(n):
-    ax.loglog(np.abs(k_col[i]), np.abs(yt_np[i]*x_np[i]), '-', color=exp_colors[i], lw=2, label=f'Expected {i}')
-    ax.loglog(np.abs(k_col[i]), np.abs(yp_np[i]*x_np[i]), '--', color=mod_colors[i], lw=1, label=f'Model {i}')
+    ax.loglog(np.abs(k_col[i]), np.abs(yt_phys[i]), '-', color=exp_colors[i], lw=2, label=f'Expected {i}')
+    ax.loglog(np.abs(k_col[i]), np.abs(yp_phys[i]), '--', color=mod_colors[i], lw=1, label=f'Model {i}')
 ax.grid(True, which='both', alpha=0.3)
 
 # Bottom panel: fractional error
 for i in range(n):
-    ax_r.semilogx(np.abs(k_col[i]), np.abs(0.04 * (yp_np[i] - yt_np[i]) / (yt_np[i])), '-', color=exp_colors[i], lw=1, label=f'Ratio {i}')
+    ax_r.semilogx(np.abs(k_col[i]), np.abs(0.04 * (yp_phys[i] - yt_phys[i]) / yt_phys[i]),
+                  '-', color=exp_colors[i], lw=1, label=f'Ratio {i}')
 ax_r.set_ylim(0, 0.02)
 ax_r.set_xlim(1e-3, 50)
 ax_r.set_xlabel('k')

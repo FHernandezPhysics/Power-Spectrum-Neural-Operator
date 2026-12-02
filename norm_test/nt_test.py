@@ -20,7 +20,7 @@ if hpc:
     path = "/gpfs/scratch/ferhernandez/cosmo"
 
 else:
-    path = "./"
+    path = "/home/fhsci/cosmo"
 train_loops = np.load(f'{path}/training_data/results_combined_train.npy') # shape [10000,210,8]
 valid_loops = np.load(f'{path}/training_data/results_valid.npy') # shapes [1000,210,8]
 test_loops = np.load(f'{path}/training_data/results_test.npy')
