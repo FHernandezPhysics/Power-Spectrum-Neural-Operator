@@ -35,38 +35,12 @@ x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float() # Tes
 y_te = torch.from_numpy(test_loops[:,:,4]).to(device).unsqueeze(1).float()
 
 # Normalization
-# Divide to make smaller
-y_tr /= x_tr
-y_va /= x_va
-y_te /= x_te
-
-x_str = x_tr.abs().median() # what we normaalize x by
-x_sva = x_va.abs().median()
-x_ste = x_te.abs().median()
-
-x_tr /= x_str
-x_va /= x_sva
-x_te /= x_ste
-
-# Inverse hyperbolic sine
-x_tr = torch.asinh(x_tr)
-x_va = torch.asinh(x_va)
-x_te = torch.asinh(x_te)
-
 y_tr = torch.asinh(y_tr)
 y_va = torch.asinh(y_va)
 y_te = torch.asinh(y_te)
 
-# max/min normalization
-x_max = np.array([x_tr.max(), x_va.max(), x_te.max()])
-x_min = np.array([x_tr.min(), x_va.min(), x_te.min()])
-
 y_max = np.array([y_tr.max(), y_va.max(), y_te.max()])
 y_min = np.array([y_tr.min(), y_va.min(), y_te.min()])
-
-x_tr = (x_tr - x_min[0]) / (x_max[0] - x_min[0])
-x_va = (x_va - x_min[1]) / (x_max[1] - x_min[1])
-x_te = (x_te - x_min[2]) / (x_max[2] - x_min[2])
 
 y_tr = (y_tr - y_min[0]) / (y_max[0] - y_min[0])
 y_va = (y_va - y_min[1]) / (y_max[1] - y_min[1])
@@ -110,10 +84,10 @@ model = nn.Sequential(
 def denorm(z, zmin, zmax):
     return np.sinh(z.astype(np.float64) * (zmax - zmin) + zmin)
 
-log_path = "test_log.txt" # Open a log file to write training progress
+log_path = "ndx_log.txt" # Open a log file to write training progress
 open(log_path, 'w').close()  # Clear the log file
 
-model.load_state_dict(torch.load('nt_model.pth'))
+model.load_state_dict(torch.load('ndx_model.pth'))
 model.eval()
 
 with torch.no_grad():
@@ -131,12 +105,10 @@ with torch.no_grad():
         for i, (m,r) in enumerate(zip(mse.tolist(), rel.tolist())):
             f.write(f"Sample {i}: MSE={m}, Relative Error={r}\n")
 
-xmin_te, xmax_te = (np.asarray(a, dtype=np.float64)[2] for a in (x_min, x_max))
 ymin_te, ymax_te = (np.asarray(a, dtype=np.float64)[2] for a in (y_min, y_max))
 
-x_phys  = denorm(x_np,  xmin_te, xmax_te) * float(x_ste)   # raw x
-yt_phys = denorm(yt_np, ymin_te, ymax_te) * x_phys         # raw y (undo y/x)
-yp_phys = denorm(yp_np, ymin_te, ymax_te) * x_phys
+yt_phys = denorm(yt_np, ymin_te, ymax_te) # raw y (undo y/x)
+yp_phys = denorm(yp_np, ymin_te, ymax_te)
 k_np = k_col.detach().cpu().numpy() if torch.is_tensor(k_col) else np.asarray(k_col)
 
 fig, (ax, ax_r) = plt.subplots(
@@ -149,18 +121,17 @@ mod_colors = plt.cm.Oranges(np.linspace(0.45, 1.0, n))   # model: oranges
 
 # Top panel: expected vs. model
 for i in range(n):
-    ax.loglog(np.abs(k_col[i]), np.abs(yt_np[i]*x_np[i]), '-', color=exp_colors[i], lw=2, label=f'Expected {i}')
-    ax.loglog(np.abs(k_col[i]), np.abs(yp_np[i]*x_np[i]), '--', color=mod_colors[i], lw=1, label=f'Model {i}')
+    ax.loglog(np.abs(k_col[i]), np.abs(yt_phys[i]), '-', color=exp_colors[i], lw=2, label=f'Expected {i}')
+    ax.loglog(np.abs(k_col[i]), np.abs(yp_phys[i]), '--', color=mod_colors[i], lw=1, label=f'Model {i}')
 ax.grid(True, which='both', alpha=0.3)
 
 # Bottom panel: fractional error
 for i in range(n):
-    ax_r.semilogx(np.abs(k_col[i]), np.abs(0.04 * (yp_np[i] - yt_np[i]) / (yt_np[i])), '-', color=exp_colors[i], lw=1, label=f'Ratio {i}')
+    ax_r.semilogx(np.abs(k_col[i]), np.abs(0.04 * (yp_phys[i] - yt_phys[i]) / (yt_phys[i])), '-', color=exp_colors[i], lw=1, label=f'Ratio {i}')
 ax_r.set_ylim(0, 0.02)
 ax_r.set_xlim(1e-3, 50)
 ax_r.set_xlabel('k')
 ax_r.set_ylabel('|model/expected - 1|')
 ax_r.grid(True, which='both', alpha=0.3)
-
-plt.savefig('predictions_plot.png', dpi=300, bbox_inches='tight')
+plt.savefig('ndx_plot.png', dpi=300, bbox_inches='tight')
 plt.close()

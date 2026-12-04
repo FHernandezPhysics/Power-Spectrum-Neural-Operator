@@ -34,12 +34,10 @@ valid_loops = valid_loops[good_va]
 k_col = torch.from_numpy(train_loops[:,:,0]).to(device)
 x_tr = torch.from_numpy(train_loops[:,:,1]).to(device).unsqueeze(1).float() # Training data
 y_tr = torch.from_numpy(train_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_tr = y_tr / x_tr # Normalizes the output by the input
 
 # each has shape [1000,1,210]
 x_va = torch.from_numpy(valid_loops[:,:,1]).to(device).unsqueeze(1).float() # Validation data
 y_va = torch.from_numpy(valid_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_va = y_va / x_va # Normalizes the output by the input
 
 x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float() # Test data
 y_te = torch.from_numpy(test_loops[:,:,4]).to(device).unsqueeze(1).float()
@@ -146,7 +144,7 @@ def training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_
 
     return tr_hist, va_hist, btr, bva # Outputs metrics
 
-n_epochs = 900
+n_epochs = 5000
 lr = 1e-3
 optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 loss = nn.MSELoss()

@@ -4,7 +4,7 @@ import numpy as np
 from torch.utils.data import TensorDataset, DataLoader
 import datetime
 
-log_path = f"norm_test/training_log.txt" # Open a log file to write training progress
+log_path = f"training_log.txt" # Open a log file to write training progress
 open(log_path, 'w').close()  # Clear the log file
 
 # Records start time
@@ -33,30 +33,15 @@ valid_loops = valid_loops[good_va]
 k_col = torch.from_numpy(train_loops[:,:,0]).to(device)
 x_tr = torch.from_numpy(train_loops[:,:,1]).to(device).unsqueeze(1).float() # Training data
 y_tr = torch.from_numpy(train_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_tr = y_tr / x_tr # Normalizes the output by the input
 
 # each has shape [1000,1,210]
 x_va = torch.from_numpy(valid_loops[:,:,1]).to(device).unsqueeze(1).float() # Validation data
 y_va = torch.from_numpy(valid_loops[:,:,4]).to(device).unsqueeze(1).float()
-y_va = y_va / x_va # Normalizes the output by the input
 
 x_te = torch.from_numpy(test_loops[:,:,1]).to(device).unsqueeze(1).float() # Test data
 y_te = torch.from_numpy(test_loops[:,:,4]).to(device).unsqueeze(1).float()
 
 # Normalization
-# Divide to make smaller
-y_tr /= x_tr
-y_va /= x_va
-y_te /= x_te
-
-x_str = x_tr.abs().median() # what we normaalize x by
-x_sva = x_va.abs().median()
-x_ste = x_te.abs().median()
-
-x_tr /= x_str
-x_va /= x_sva
-x_te /= x_ste
-
 # Inverse hyperbolic sine
 x_tr = torch.asinh(x_tr)
 x_va = torch.asinh(x_va)
@@ -156,7 +141,7 @@ def training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_
         if valid_loss < best_va:
             best_va = valid_loss
             bva = f"Best Validation Loss: {best_va:.6f} at epoch {epoch}"
-            torch.save(model.state_dict(), 'norm_test/nt_model.pth')
+            torch.save(model.state_dict(), 'nd_model.pth')
 
         # Print training progress to log file
         if print_bool:
@@ -176,8 +161,8 @@ batch_size = 100
 
 # Runs the training loop and saves the training and validation loss history
 tr_hist, va_hist, btr, bva = training_loop(model, optimizer, loss, x_tr, y_tr, x_va, y_va, n_epochs, log_no, batch_size)
-torch.save(tr_hist, 'norm_test/training_results.npy')
-torch.save(va_hist, 'norm_test/validation_results.npy')
+torch.save(tr_hist, 'nd_train.npy')
+torch.save(va_hist, 'nd_valid.npy')
 
 # Records end time and duration of training
 end = datetime.datetime.now()
